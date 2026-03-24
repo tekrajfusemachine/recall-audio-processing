@@ -25,7 +25,7 @@ func RegisterRoutes(app *fiber.App, cfg *config.Config) {
 	app.Get("/health", func(c *fiber.Ctx) error {
 		return c.JSON(fiber.Map{"status": "ok"})
 	})
-	v1 := app.Group("/v1", middleware.APIKeyAuth(cfg.Auth.APIKeyHeader, cfg.Auth.APIKey))
+	v1 := app.Group("/v1", middleware.APIKeyAuth("X-API-Key", cfg.Recall.APIAuthKey))
 	v1.Post("/bots", h.CreateBot)
 
 	app.Post("/webhooks/recall/lifecycle", h.LifecycleWebhook)

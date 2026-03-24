@@ -37,6 +37,8 @@ func (f fakeRecallService) HandleLifecycleEvent(event dto.LifecycleWebhook) erro
 	return nil
 }
 
+func (f fakeRecallService) ClearSessionState(_ string) {}
+
 func TestCreateBot_Validation(t *testing.T) {
 	h := recall.NewHandler(fakeRecallService{}, config.RecallConfig{})
 	app := fiber.New()
@@ -58,7 +60,7 @@ func TestCreateBot_Success(t *testing.T) {
 }
 
 func TestLifecycleWebhook_SecretValidation(t *testing.T) {
-	h := recall.NewHandler(fakeRecallService{}, config.RecallConfig{WebhookSecret: "secret"})
+	h := recall.NewHandler(fakeRecallService{}, config.RecallConfig{WebhookAuthKey: "secret"})
 	app := fiber.New()
 	app.Post("/webhooks/recall/lifecycle", h.LifecycleWebhook)
 
@@ -68,7 +70,7 @@ func TestLifecycleWebhook_SecretValidation(t *testing.T) {
 }
 
 func TestWebSocketAuthMiddleware_InvalidToken(t *testing.T) {
-	h := recall.NewHandler(fakeRecallService{}, config.RecallConfig{WebSocketToken: "ws-token"})
+	h := recall.NewHandler(fakeRecallService{}, config.RecallConfig{WebhookAuthKey: "ws-token"})
 	app := fiber.New()
 	app.Use("/ws/meeting-stream", h.WebSocketAuthMiddleware)
 	app.Get("/ws/meeting-stream", func(c *fiber.Ctx) error {

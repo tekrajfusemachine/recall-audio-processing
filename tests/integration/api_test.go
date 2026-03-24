@@ -35,8 +35,8 @@ func newRecallMockServer(t *testing.T) *httptest.Server {
 func newTestApp(t *testing.T, recallBaseURL string) *fiber.App {
 	t.Helper()
 	t.Setenv("RECALL_API_KEY", "test-recall-key")
-	t.Setenv("API_KEY", "test-api-key")
-	t.Setenv("RECALL_PUBLIC_WS_URL", "wss://test.ngrok.app/ws/meeting-stream")
+	t.Setenv("AUTH_API_KEY", "test-api-key")
+	t.Setenv("PUBLIC_WS_URL", "wss://test.ngrok.app/ws/meeting-stream")
 	t.Setenv("RECALL_API_BASE_URL", recallBaseURL)
 
 	cfg, err := config.Load()

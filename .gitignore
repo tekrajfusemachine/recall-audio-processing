@@ -31,3 +31,4 @@ frontend/
 # Editor/IDE
 # .idea/
 # .vscode/
+/data

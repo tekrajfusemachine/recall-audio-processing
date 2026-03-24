@@ -4,8 +4,24 @@ import "encoding/json"
 
 // CreateBotRequest asks this service to create a Recall bot for a meeting URL.
 type CreateBotRequest struct {
-	MeetingURL string   `json:"meeting_url"`
-	Events     []string `json:"events,omitempty"`
+	MeetingURL      string                    `json:"meeting_url"`
+	BotName         string                    `json:"bot_name,omitempty"`
+	Events          []string                  `json:"events,omitempty"`
+	RecordingConfig *CreateBotRecordingConfig `json:"recording_config,omitempty"`
+}
+
+// CreateBotRecordingConfig captures Recall recording settings.
+type CreateBotRecordingConfig struct {
+	AudioMixedRaw     map[string]any              `json:"audio_mixed_raw,omitempty"`
+	AudioSeparateRaw  map[string]any              `json:"audio_separate_raw,omitempty"`
+	RealtimeEndpoints []CreateBotRealtimeEndpoint `json:"realtime_endpoints,omitempty"`
+}
+
+// CreateBotRealtimeEndpoint configures where Recall should send realtime events.
+type CreateBotRealtimeEndpoint struct {
+	Type   string   `json:"type,omitempty"`
+	URL    string   `json:"url"`
+	Events []string `json:"events,omitempty"`
 }
 
 // CreateBotResponse is returned to API clients after creating a Recall bot.
@@ -71,8 +87,12 @@ type LifecycleBotData struct {
 
 // RealtimeProcessResult describes what was extracted from an inbound event.
 type RealtimeProcessResult struct {
-	Event      string `json:"event"`
-	BotID      string `json:"bot_id,omitempty"`
-	AudioBytes int    `json:"audio_bytes,omitempty"`
-	Details    string `json:"details,omitempty"`
+	Event              string `json:"event"`
+	BotID              string `json:"bot_id,omitempty"`
+	AudioSourceID      string `json:"audio_source_id,omitempty"`
+	AudioParticipantID string `json:"audio_participant_id,omitempty"`
+	AudioSourceName    string `json:"audio_source_name,omitempty"`
+	AudioBytes         int    `json:"audio_bytes,omitempty"`
+	Details            string `json:"details,omitempty"`
+	AudioChunk         []byte `json:"-"`
 }

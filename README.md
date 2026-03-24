@@ -65,16 +65,25 @@ Requires `X-API-Key` header.
 
 **Request:**
 
-```json
-{
-  "meeting_url": "https://zoom.us/j/...",
-  "events": [
-    "audio_mixed_raw.data",
-    "transcript.data",
-    "participant_events.join",
-    "participant_events.leave"
-  ]
-}
+```bash
+curl --request POST \
+  --url https://us-west-2.recall.ai/api/v1/bot \
+  --header 'Authorization: YOUR_RECALL_API_KEY' \
+  --header 'accept: application/json' \
+  --header 'content-type: application/json' \
+  --data '{
+    "meeting_url": "https://zoom.us/j/YOUR_MEETING_ID",
+    "bot_name": "Audio-Streamer-Bot",
+    "recording_config": {
+      "audio_mixed_raw": {},
+      "realtime_endpoints": [
+        {
+          "url": "wss://your-websocket-server.com/audio",
+          "events": ["audio_mixed_raw.data"]
+        }
+      ]
+    }
+  }'
 ```
 
 `events` is optional. If omitted, service default events are used from `RECALL_REALTIME_EVENTS`.

@@ -2,7 +2,9 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -14,7 +16,6 @@ import (
 type Config struct {
 	Server ServerConfig
 	Recall RecallConfig
-	Auth   AuthConfig
 }
 
 type ServerConfig struct {
@@ -25,12 +26,11 @@ type ServerConfig struct {
 }
 
 type RecallConfig struct {
-	APIBaseURL         string
-	APIKey             string
-	AuthScheme         string
-	PublicWebSocketURL string
-	WebSocketToken     string
-	WebhookSecret      string
+	RecallAPIBaseURL   string // recall api base url
+	RecallAPIKey       string // this is recall api key
+	APIAuthKey         string // our api auth key, get it from x-api-token header and compare with our env value
+	WebSocketURL       string // our server endpoint
+	WebhookAuthKey     string // auth key for websocket authentication, it should match with our env value of websocket secret
 	RequestTimeout     time.Duration
 	RealtimeEvents     []string
 	AudioDir           string
@@ -40,11 +40,6 @@ type RecallConfig struct {
 	NATSSubjectPrefix  string
 	NATSConnectTimeout time.Duration
 	NATSPublishTimeout time.Duration
-}
-
-type AuthConfig struct {
-	APIKeyHeader string
-	APIKey       string
 }
 
 // Load reads configuration from environment variables and returns a Config.
@@ -58,14 +53,14 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("RECALL_API_KEY is required")
 	}
 
-	publicWSURL := os.Getenv("RECALL_PUBLIC_WS_URL")
+	publicWSURL := os.Getenv("PUBLIC_WS_URL")
 	if publicWSURL == "" {
-		return nil, fmt.Errorf("RECALL_PUBLIC_WS_URL is required")
+		return nil, fmt.Errorf("PUBLIC_WS_URL is required")
 	}
 
-	serverAPIKey := os.Getenv("API_KEY")
+	serverAPIKey := os.Getenv("AUTH_API_KEY")
 	if serverAPIKey == "" {
-		return nil, fmt.Errorf("API_KEY is required")
+		return nil, fmt.Errorf("AUTH_API_KEY is required")
 	}
 
 	recallTimeout, err := time.ParseDuration(getEnv("RECALL_REQUEST_TIMEOUT", "15s"))
@@ -73,15 +68,7 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("invalid RECALL_REQUEST_TIMEOUT: %w", err)
 	}
 
-	realtimeEvents := parseCSV(
-		getEnv(
-			"RECALL_REALTIME_EVENTS",
-			"audio_mixed_raw.data,transcript.data,participant_events.join,participant_events.leave,participant_events.speech_on,participant_events.speech_off,participant_events.chat_message",
-		),
-	)
-	if len(realtimeEvents) == 0 {
-		return nil, fmt.Errorf("RECALL_REALTIME_EVENTS cannot be empty")
-	}
+	realtimeEvents := []string{"transcript.data"}
 
 	return &Config{
 		Server: ServerConfig{
@@ -91,12 +78,11 @@ func Load() (*Config, error) {
 			ShutdownTimeout: parseDuration("SERVER_SHUTDOWN_TIMEOUT", 10*time.Second),
 		},
 		Recall: RecallConfig{
-			APIBaseURL:         getEnv("RECALL_API_BASE_URL", "https://api.recall.ai/api/v1"),
-			APIKey:             recallAPIKey,
-			AuthScheme:         getEnv("RECALL_AUTH_SCHEME", "Token"),
-			PublicWebSocketURL: publicWSURL,
-			WebSocketToken:     os.Getenv("RECALL_WS_INGEST_TOKEN"),
-			WebhookSecret:      os.Getenv("RECALL_WEBHOOK_SECRET"),
+			RecallAPIBaseURL:   normalizeRecallAPIBaseURL(getEnv("RECALL_API_BASE_URL", "https://api.recall.ai/api/v1")),
+			RecallAPIKey:       recallAPIKey,
+			APIAuthKey:         serverAPIKey,
+			WebSocketURL:       publicWSURL,
+			WebhookAuthKey:     os.Getenv("RECALL_WEBHOOK_SECRET"),
 			RequestTimeout:     recallTimeout,
 			RealtimeEvents:     realtimeEvents,
 			AudioDir:           getEnv("AUDIO_DIR", "recordings"),
@@ -106,10 +92,6 @@ func Load() (*Config, error) {
 			NATSSubjectPrefix:  getEnv("NATS_SUBJECT_PREFIX", "audio.chunk"),
 			NATSConnectTimeout: parseDuration("NATS_CONNECT_TIMEOUT", 2*time.Second),
 			NATSPublishTimeout: parseDuration("NATS_PUBLISH_TIMEOUT", 3*time.Second),
-		},
-		Auth: AuthConfig{
-			APIKeyHeader: getEnv("API_KEY_HEADER", "X-API-Key"),
-			APIKey:       serverAPIKey,
 		},
 	}, nil
 }
@@ -155,4 +137,24 @@ func parseBoolEnv(key string, fallback bool) bool {
 		return fallback
 	}
 	return b
+}
+
+func normalizeRecallAPIBaseURL(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "https://api.recall.ai/api/v1"
+	}
+
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return strings.TrimRight(trimmed, "/")
+	}
+
+	if u.Path == "" || u.Path == "/" {
+		u.Path = "/api/v1"
+	} else {
+		u.Path = path.Clean(u.Path)
+	}
+
+	return strings.TrimRight(u.String(), "/")
 }

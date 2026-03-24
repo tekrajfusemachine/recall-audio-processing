@@ -20,14 +20,14 @@ var subjectTokenSanitizer = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
 
 // AudioChunkPublisher publishes raw audio chunks for each session.
 type AudioChunkPublisher interface {
-	PublishAudioChunk(sessionID string, payload []byte) error
+	PublishAudioChunk(sessionID string, audioSourceID string, payload []byte) error
 	Close() error
 }
 
 type nopAudioChunkPublisher struct{}
 
-func (nopAudioChunkPublisher) PublishAudioChunk(_ string, _ []byte) error { return nil }
-func (nopAudioChunkPublisher) Close() error                               { return nil }
+func (nopAudioChunkPublisher) PublishAudioChunk(_ string, _ string, _ []byte) error { return nil }
+func (nopAudioChunkPublisher) Close() error                                         { return nil }
 
 // JetStreamAudioPublisher lazily connects to NATS and publishes audio chunks.
 type JetStreamAudioPublisher struct {
@@ -59,7 +59,7 @@ func NewAudioChunkPublisher(cfg config.RecallConfig) AudioChunkPublisher {
 	}
 }
 
-func (p *JetStreamAudioPublisher) PublishAudioChunk(sessionID string, payload []byte) error {
+func (p *JetStreamAudioPublisher) PublishAudioChunk(sessionID string, audioSourceID string, payload []byte) error {
 	if !p.enabled || len(payload) == 0 {
 		return nil
 	}
@@ -67,13 +67,16 @@ func (p *JetStreamAudioPublisher) PublishAudioChunk(sessionID string, payload []
 		return err
 	}
 
-	subject := p.buildSubject(sessionID)
+	subject := p.buildSubject(sessionID, audioSourceID)
 	ctx, cancel := context.WithTimeout(context.Background(), p.safePublishTimeout())
 	defer cancel()
 
 	if _, err := p.js.Publish(ctx, subject, payload); err != nil {
 		return fmt.Errorf("publish audio chunk to %q: %w", subject, err)
 	}
+	slog.Info("Audio published",
+		"sessionId", sessionID,
+	)
 	return nil
 }
 
@@ -137,17 +140,44 @@ func (p *JetStreamAudioPublisher) ensureConnected() error {
 
 func (p *JetStreamAudioPublisher) ensureStream(ctx context.Context, js jetstream.JetStream) error {
 	streamName := p.safeStreamName()
-	_, err := js.Stream(ctx, streamName)
+	stream, err := js.Stream(ctx, streamName)
 	if err == nil {
+		info, infoErr := stream.Info(ctx)
+		if infoErr != nil {
+			return fmt.Errorf("lookup stream info %q: %w", streamName, infoErr)
+		}
+
+		probeSubject := p.buildSubject("session_probe", "source_probe")
+		if streamHasMatchingSubject(info.Config.Subjects, probeSubject) {
+			return nil
+		}
+
+		subjectPattern := p.streamSubjectPattern()
+		if streamHasSubject(info.Config.Subjects, subjectPattern) {
+			return nil
+		}
+
+		cfg := info.Config
+		cfg.Subjects = append(cfg.Subjects, subjectPattern)
+		if _, err := js.UpdateStream(ctx, cfg); err != nil {
+			return fmt.Errorf("update stream %q subjects: %w", streamName, err)
+		}
+
+		slog.Info("updated nats jetstream stream subjects",
+			"stream", streamName,
+			"subject", subjectPattern,
+		)
 		return nil
 	}
 	if !errors.Is(err, jetstream.ErrStreamNotFound) {
 		return fmt.Errorf("lookup stream %q: %w", streamName, err)
 	}
 
+	subjectPattern := p.streamSubjectPattern()
+
 	_, err = js.CreateStream(ctx, jetstream.StreamConfig{
 		Name:              streamName,
-		Subjects:          []string{p.safeSubjectPrefix() + ".*"},
+		Subjects:          []string{subjectPattern},
 		Discard:           jetstream.DiscardOld,
 		MaxMsgs:           100000,
 		Storage:           jetstream.FileStorage,
@@ -159,14 +189,69 @@ func (p *JetStreamAudioPublisher) ensureStream(ctx context.Context, js jetstream
 
 	slog.Info("created nats jetstream stream",
 		"stream", streamName,
-		"subject", p.safeSubjectPrefix()+".*",
+		"subject", subjectPattern,
 	)
 	return nil
 }
 
-func (p *JetStreamAudioPublisher) buildSubject(sessionID string) string {
-	token := sanitizeSubjectToken(sessionID)
-	return p.safeSubjectPrefix() + "." + token
+func (p *JetStreamAudioPublisher) buildSubject(sessionID string, audioSourceID string) string {
+	sessionToken := sanitizeSubjectToken(sessionID)
+	audioSourceToken := sanitizeSubjectToken(audioSourceID)
+	return p.safeSubjectPrefix() + "." + sessionToken + "." + audioSourceToken
+}
+
+func (p *JetStreamAudioPublisher) streamSubjectPattern() string {
+	// We publish exactly: <prefix>.<session_id>.<audio_source_id>
+	// Use a fixed two-token wildcard suffix to avoid overlap errors with
+	// existing subjects such as "audio.chunk.*".
+	return p.safeSubjectPrefix() + ".*.*"
+}
+
+func streamHasSubject(subjects []string, target string) bool {
+	for _, s := range subjects {
+		if s == target {
+			return true
+		}
+	}
+	return false
+}
+
+func streamHasMatchingSubject(subjects []string, subject string) bool {
+	for _, pattern := range subjects {
+		if subjectMatchesPattern(pattern, subject) {
+			return true
+		}
+	}
+	return false
+}
+
+func subjectMatchesPattern(pattern, subject string) bool {
+	patternTokens := strings.Split(pattern, ".")
+	subjectTokens := strings.Split(subject, ".")
+
+	pi := 0
+	si := 0
+	for pi < len(patternTokens) && si < len(subjectTokens) {
+		switch patternTokens[pi] {
+		case ">":
+			return true
+		case "*":
+			pi++
+			si++
+		default:
+			if patternTokens[pi] != subjectTokens[si] {
+				return false
+			}
+			pi++
+			si++
+		}
+	}
+
+	if pi < len(patternTokens) && patternTokens[pi] == ">" {
+		return true
+	}
+
+	return pi == len(patternTokens) && si == len(subjectTokens)
 }
 
 func sanitizeSubjectToken(v string) string {
@@ -186,7 +271,7 @@ func (p *JetStreamAudioPublisher) safeURL() string {
 
 func (p *JetStreamAudioPublisher) safeStreamName() string {
 	if strings.TrimSpace(p.streamName) == "" {
-		return "AUDIO_EVENTS"
+		return "AUDIO_EVENTSS"
 	}
 	return p.streamName
 }
